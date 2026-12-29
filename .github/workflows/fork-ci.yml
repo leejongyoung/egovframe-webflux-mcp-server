@@ -1,0 +1,52 @@
+name: Fork CI
+
+on:
+  pull_request:
+    branches: [work]
+  push:
+    branches: [work]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (JDK ${{ matrix.java }})
+    if: github.repository == 'leejongyoung/egovframe-webflux-mcp-server'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [17, 21, 25]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: ingest_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ingest_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Test ingestion with isolated PostgreSQL and pgvector
+        env:
+          PGVECTOR_TEST_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ingest_test
+          PGVECTOR_TEST_USER: postgres
+          PGVECTOR_TEST_PASSWORD: postgres
+        run: mvn -B -ntp test

@@ -100,7 +100,7 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
     private record IngestContext(List<Document> rawDocuments, List<Document> chunks, String summary) {}
 
     // 변경 감지 결과. hasUnchangedPages 는 이미 적재되어 있고 이번에 바뀌지 않은 페이지가 있는지(PDF)를 뜻한다.
-    private record ChangeResult(List<Document> changedDocuments, boolean hasUnchangedPages) {}
+    private record ChangeResult(List<Document> changedDocuments, boolean hasUnchangedPages, int lastPdfPage) {}
 
     /**
      * 클라이언트 로컬 문서를 base64로 수신하여 서버 벡터 DB에 임베딩한다.
@@ -183,19 +183,17 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
             // 자연어 프롬프트 인젝션 의심 패턴 검사
             checkPromptInjection(rawDocuments, jobId, filename);
 
-            // PDF 페이지 수가 줄었으면 사라진 뒤쪽 페이지를 정리한다. 아래 변경 감지와 4단계 삭제는
-            // 지금 읽힌 페이지만 다루므로, 남은 페이지가 모두 '변경 없음'이어도 여기서 지워야 한다.
-            removeDroppedPdfPages(filename, rawDocuments, jobId);
-
-            // SHA-256 해시 비교로 변경된 페이지만 선별. 변경되지 않은 페이지는 다시 임베딩하지 않는다
-            List<Document> changedDocuments = filterChangedDocuments(rawDocuments, filename);
+            // 해시 비교로 변경된 페이지만 선별. 변경되지 않은 페이지는 다시 임베딩하지 않는다
+            ChangeResult changes = filterChangedDocuments(rawDocuments, filename);
             log.info("[적재][{}] 변경 감지 - 전체: {}페이지, 변경: {}페이지",
-                    jobId, rawDocuments.size(), changedDocuments.size());
-            return new ChangeResult(changedDocuments, changedDocuments.size() < rawDocuments.size());
+                    jobId, rawDocuments.size(), changes.changedDocuments().size());
+            return changes;
         })
         .subscribeOn(Schedulers.boundedElastic())
         .flatMap(changes -> {
             if (changes.changedDocuments().isEmpty()) {
+                // 남은 페이지가 모두 그대로여도 PDF 뒤쪽 페이지가 사라졌을 수 있다.
+                removeDroppedPdfPages(filename, changes.lastPdfPage(), jobId);
                 log.info("[적재][{}] 변경된 페이지 없음 - 임베딩 생략", jobId);
                 return Mono.just(String.format(
                         "[%s] %s - 변경된 내용이 없어 임베딩을 생략합니다.", jobId, filename));
@@ -297,7 +295,8 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
                        .thenReturn(ctx3)
                 )
                 .flatMap(ctx3 -> Mono.fromCallable(() -> {
-                    // 4단계: 변경 페이지의 구버전 벡터를 삭제한 뒤 새 청크 임베딩
+                    // 4단계: 청크 검증을 통과한 뒤에만 사라진 뒤쪽 페이지와 변경 페이지의 구버전을 정리한다.
+                    removeDroppedPdfPages(filename, changes.lastPdfPage(), jobId);
                     // 전체 파일 삭제(deleteBySource) 대신 변경된 페이지만 삭제
                     for (Document doc : ctx3.rawDocuments()) {
                         Object pageNum = doc.getMetadata().get("page_number");
@@ -327,13 +326,7 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
      * 갱신된 PDF 의 페이지 수가 이전보다 줄었으면, 사라진 뒤쪽 페이지의 벡터와 해시 행을 지운다.
      * page_number 가 없는 형식(DOCX·HWP·HWPX·MD·TXT)은 파일 하나가 한 단위라 해당이 없다.
      */
-    private void removeDroppedPdfPages(String filename, List<Document> rawDocuments, String jobId) {
-        int lastPage = rawDocuments.stream()
-                .map(doc -> doc.getMetadata().get("page_number"))
-                .filter(Integer.class::isInstance)
-                .mapToInt(page -> (Integer) page)
-                .max()
-                .orElse(0);
+    private void removeDroppedPdfPages(String filename, int lastPage, String jobId) {
         if (lastPage == 0) {
             return;
         }
@@ -345,17 +338,21 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
     }
 
     /**
-     * SHA-256 해시 비교로 변경된 문서(페이지)만 반환한다.
+     * 해시 비교로 변경된 문서(페이지)를 선별한다. 마지막 PDF 페이지 번호는 변경되지 않은 페이지도 포함한다.
      * 기존 document_metadata와 해시가 동일한 페이지는 결과에서 제외한다.
      * 신규 파일(메타데이터 없음) 또는 해시 조회 실패 시 변경으로 간주한다.
      */
-    private List<Document> filterChangedDocuments(List<Document> documents, String filename) {
+    private ChangeResult filterChangedDocuments(List<Document> documents, String filename) {
         List<Document> changed = new ArrayList<>();
+        int lastPdfPage = 0;
         for (Document doc : documents) {
+            int chunkIndex = 0;
+            if (doc.getMetadata().get("page_number") instanceof Integer p) {
+                lastPdfPage = Math.max(lastPdfPage, p);
+                chunkIndex = p - 1;
+            }
             String content = doc.getText();
             if (content == null || content.isBlank()) continue;
-            Object pageNumber = doc.getMetadata().get("page_number");
-            int chunkIndex = (pageNumber instanceof Integer p) ? p - 1 : 0;
             String newHash = DocumentHashUtil.calculateHash(content);
             try {
                 Optional<DocumentMetadata> existing =
@@ -370,7 +367,7 @@ public class EgovDocumentIngestServiceImpl extends EgovAbstractServiceImpl imple
                 changed.add(doc);
             }
         }
-        return changed;
+        return new ChangeResult(changed, changed.size() < documents.size(), lastPdfPage);
     }
 
     /**

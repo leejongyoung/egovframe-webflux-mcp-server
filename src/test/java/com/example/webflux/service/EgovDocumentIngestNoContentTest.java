@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -15,19 +16,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.function.Consumer;
 
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.PDPage;
-import org.apache.pdfbox.pdmodel.PDPageContentStream;
-import org.apache.pdfbox.pdmodel.font.PDType1Font;
-import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +27,8 @@ import org.mockito.ArgumentCaptor;
 import org.springaicommunity.mcp.context.McpAsyncRequestContext;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import com.example.webflux.etl.transformers.EgovContentFormatTransformer;
 import com.example.webflux.etl.transformers.EgovDocumentChunkTransformer;
@@ -46,33 +40,32 @@ import com.example.webflux.util.DocumentIngestFailedException;
 import com.example.webflux.util.EgovStaleVectorCleaner;
 import com.example.webflux.util.NoEmbeddableContentException;
 
-import reactor.core.publisher.Mono;
-
 /** 임베딩할 본문이 없는 문서를 적재 성공으로 알리지 않는지 확인한다. */
 class EgovDocumentIngestNoContentTest {
 
     private static final String FIRST_PAGE = "The first page contains enough text to create an embedding.";
     private static final String SECOND_PAGE = "The second page also contains enough text to create an embedding.";
+    private static final String THIRD_PAGE = "The third page contains enough text to create an embedding.";
 
     private final EgovDocumentChunkTransformer chunker = mock(EgovDocumentChunkTransformer.class);
     private final PgVectorStore vectorStore = mock(PgVectorStore.class);
     private final DocumentMetadataRepository repository = mock(DocumentMetadataRepository.class);
     private final EgovStaleVectorCleaner cleaner = mock(EgovStaleVectorCleaner.class);
-    private final McpAsyncRequestContext ctx = mock(McpAsyncRequestContext.class);
+    private final McpAsyncRequestContext ctx = IngestTestSupport.context();
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final SimpleTransactionStatus transaction = new SimpleTransactionStatus();
     private EgovDocumentIngestServiceImpl service;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setUp() {
         EgovContentFormatTransformer formatter = mock(EgovContentFormatTransformer.class);
         when(formatter.apply(anyList())).thenAnswer(i -> i.getArgument(0));
         EgovPiiMaskingTransformer masker = mock(EgovPiiMaskingTransformer.class);
         when(masker.apply(anyList())).thenAnswer(i -> i.getArgument(0));
-        when(repository.findByFilenameAndChunkIndex(anyString(), anyInt())).thenReturn(Optional.empty());
-        when(ctx.progress(any(Consumer.class))).thenReturn(Mono.empty());
-        when(ctx.sampleEnabled()).thenReturn(Mono.just(false));
+        when(transactions.getTransaction(any())).thenReturn(transaction);
 
-        service = new EgovDocumentIngestServiceImpl(formatter, masker, chunker, vectorStore, repository, cleaner);
+        service = new EgovDocumentIngestServiceImpl(formatter, masker, chunker, vectorStore, repository, cleaner,
+                transactions);
     }
 
     @Test
@@ -101,7 +94,7 @@ class EgovDocumentIngestNoContentTest {
                 .hasCauseInstanceOf(NoEmbeddableContentException.class)
                 .hasMessageContaining("임베딩할 수 있는 본문이 없습니다");
 
-        verifyNoInteractions(cleaner, vectorStore);
+        verifyNoInteractions(cleaner, vectorStore, transactions);
         verify(repository, never()).deleteByFilenameAndChunkIndexGreaterThanEqual(anyString(), anyInt());
         verify(repository, never()).deleteByFilename(anyString());
         verify(repository, never()).save(any());
@@ -124,7 +117,7 @@ class EgovDocumentIngestNoContentTest {
     @Test
     @DisplayName("PDF 첫 쪽만 변경되고 둘째 쪽이 그대로면 둘째 쪽 뒤부터 정리한다")
     void acceptedPdfShrinkKeepsUnchangedLastPage() throws IOException {
-        indexPdf(FIRST_PAGE, SECOND_PAGE, "The third page contains enough text to create an embedding.");
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
 
         assertThat(ingestPdf("The updated first page contains enough text for an embedding.", SECOND_PAGE))
                 .contains("임베딩 완료 - 1개 청크");
@@ -134,6 +127,81 @@ class EgovDocumentIngestNoContentTest {
         verify(cleaner).deleteBySourceAndPage("a.pdf", 1);
         verifyNoMoreInteractions(cleaner);
         verify(vectorStore).add(anyList());
+    }
+
+    @Test
+    @DisplayName("둘째 쪽이 비면 첫째·셋째 쪽을 재임베딩하거나 당기지 않고 둘째 쪽만 삭제한다")
+    void blankMiddlePageKeepsPhysicalPageNumbers() throws IOException {
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
+
+        assertThat(ingestPdf(FIRST_PAGE, "", THIRD_PAGE)).contains("임베딩을 생략합니다");
+
+        verifyNoInteractions(chunker, vectorStore);
+        verify(cleaner).deleteBySourceAndPage("a.pdf", 2);
+        verify(cleaner).deletePagesAfter("a.pdf", 3);
+        verifyNoMoreInteractions(cleaner);
+        verify(repository).deleteByFilenameAndChunkIndex("a.pdf", 1);
+        verify(repository, never()).save(any());
+        verify(transactions).commit(transaction);
+    }
+
+    @Test
+    @DisplayName("짧아져 청크가 없어진 쪽은 임베딩된 쪽으로 간주할 해시도 남기지 않는다")
+    void unembeddableMiddlePageDoesNotLeaveAHash() throws IOException {
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
+        when(chunker.apply(anyList())).thenReturn(List.of());
+
+        assertThat(ingestPdf(FIRST_PAGE, "Too short.", THIRD_PAGE)).contains("이전 내용만 정리했습니다");
+
+        verify(cleaner).deleteBySourceAndPage("a.pdf", 2);
+        verify(repository).deleteByFilenameAndChunkIndex("a.pdf", 1);
+        verify(repository, never()).save(any());
+        verifyNoInteractions(vectorStore);
+    }
+
+    @Test
+    @DisplayName("벡터 추가 실패는 구버전 삭제와 함께 롤백하고 클라이언트에 전달한다")
+    void propagatesVectorFailure() throws IOException {
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
+        RuntimeException failure = new IllegalStateException("vector write failed");
+        doThrow(failure).when(vectorStore).add(anyList());
+
+        assertThatThrownBy(() -> ingestPdf(SECOND_PAGE))
+                .isInstanceOf(DocumentIngestFailedException.class).hasCause(failure);
+
+        verify(transactions).rollback(transaction);
+        verify(transactions, never()).commit(any());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("메타데이터 저장 실패는 벡터 변경과 함께 롤백하고 클라이언트에 전달한다")
+    void propagatesMetadataFailure() throws IOException {
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
+        RuntimeException failure = new IllegalStateException("metadata write failed");
+        when(repository.save(any())).thenThrow(failure);
+
+        assertThatThrownBy(() -> ingestPdf(SECOND_PAGE))
+                .isInstanceOf(DocumentIngestFailedException.class).hasCause(failure);
+
+        verify(vectorStore).add(anyList());
+        verify(transactions).rollback(transaction);
+        verify(transactions, never()).commit(any());
+    }
+
+    @Test
+    @DisplayName("재임베딩이 없는 정리도 메타데이터 삭제 실패 시 롤백한다")
+    void propagatesCleanupFailureWithoutReembedding() throws IOException {
+        indexPdf(FIRST_PAGE, SECOND_PAGE, THIRD_PAGE);
+        RuntimeException failure = new IllegalStateException("metadata delete failed");
+        doThrow(failure).when(repository).deleteByFilenameAndChunkIndex("a.pdf", 1);
+
+        assertThatThrownBy(() -> ingestPdf(FIRST_PAGE, "", THIRD_PAGE))
+                .isInstanceOf(DocumentIngestFailedException.class).hasCause(failure);
+
+        verifyNoInteractions(chunker, vectorStore);
+        verify(transactions).rollback(transaction);
+        verify(transactions, never()).commit(any());
     }
 
     @Test
@@ -164,31 +232,11 @@ class EgovDocumentIngestNoContentTest {
         verify(repository, times(pages.length)).save(saved.capture());
         List<DocumentMetadata> metadata = saved.getAllValues();
         when(repository.findByFilename("a.pdf")).thenReturn(metadata);
-        for (DocumentMetadata page : metadata) {
-            when(repository.findByFilenameAndChunkIndex("a.pdf", page.getChunkIndex())).thenReturn(Optional.of(page));
-        }
-        clearInvocations(repository, cleaner, vectorStore, chunker);
+        clearInvocations(repository, cleaner, vectorStore, chunker, transactions);
     }
 
     private String ingestPdf(String... pages) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (PDDocument pdf = new PDDocument()) {
-            PDType1Font font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
-            for (String text : pages) {
-                PDPage page = new PDPage();
-                pdf.addPage(page);
-                try (PDPageContentStream stream = new PDPageContentStream(pdf, page)) {
-                    stream.beginText();
-                    stream.setFont(font, 12);
-                    stream.newLineAtOffset(50, 700);
-                    stream.showText(text);
-                    stream.endText();
-                }
-            }
-            pdf.save(bytes);
-        }
-        String content = Base64.getEncoder().encodeToString(bytes.toByteArray());
-        return service.ingestDocument(ctx, "job-1", "a.pdf", content, "application/pdf").block();
+        return service.ingestDocument(ctx, "job-1", "a.pdf", IngestTestSupport.pdf(pages), "application/pdf").block();
     }
 
     private String ingest(String content) {

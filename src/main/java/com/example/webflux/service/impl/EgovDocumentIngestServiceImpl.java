@@ -14,9 +14,9 @@ import java.util.Set;
 
 import org.egovframe.rte.ai.core.document.EgovExtractionException;
 import org.egovframe.rte.fdl.cmmn.EgovAbstractServiceImpl;
-import org.springaicommunity.mcp.annotation.McpTool;
-import org.springaicommunity.mcp.annotation.McpToolParam;
-import org.springaicommunity.mcp.context.McpAsyncRequestContext;
+import org.springframework.ai.mcp.annotation.McpTool;
+import org.springframework.ai.mcp.annotation.McpToolParam;
+import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.pdf.PagePdfDocumentReader;
 import org.springframework.ai.reader.pdf.config.PdfDocumentReaderConfig;

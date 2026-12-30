@@ -4,6 +4,7 @@ import java.util.List;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.document.DocumentTransformer;
+import org.springframework.ai.transformer.splitter.TextSplitter;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -36,8 +37,8 @@ public class EgovDocumentChunkTransformer implements DocumentTransformer {
                 koreanSentenceEnabled ? "EgovKoreanSentenceSplitter" : "TokenTextSplitter",
                 chunkSize, minChunkSizeChars, minChunkLengthToEmbed, maxNumChunks);
 
-        TokenTextSplitter textSplitter = koreanSentenceEnabled
-                ? new EgovKoreanSentenceSplitter(chunkSize, minChunkSizeChars, minChunkLengthToEmbed, maxNumChunks, true)
+        TextSplitter textSplitter = koreanSentenceEnabled
+                ? new EgovKoreanSentenceSplitter(chunkSize, minChunkLengthToEmbed, maxNumChunks)
                 : TokenTextSplitter.builder()
                         .withChunkSize(chunkSize)
                         .withMinChunkSizeChars(minChunkSizeChars)

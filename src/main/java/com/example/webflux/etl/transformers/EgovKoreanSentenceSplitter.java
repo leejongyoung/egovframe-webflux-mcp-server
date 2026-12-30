@@ -2,7 +2,9 @@ package com.example.webflux.etl.transformers;
 
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+
+import org.springframework.ai.transformer.splitter.TextSplitter;
+import org.springframework.util.Assert;
 
 import com.example.webflux.util.EgovKoreanSentenceSupport;
 import com.example.webflux.util.EgovKoreanSentenceSupport.SentenceSpan;
@@ -23,22 +25,22 @@ import com.knuddels.jtokkit.api.EncodingType;
  * 어떤 구간도 한도에 맞지 않으므로 코드포인트 하나를 그대로 내보내 분할이 끝나도록 한다. 기존 TokenTextSplitter 와의 정합을 위해
  * 오버랩은 두지 않는다.
  */
-public class EgovKoreanSentenceSplitter extends TokenTextSplitter {
+public class EgovKoreanSentenceSplitter extends TextSplitter {
 
     private final Encoding encoding;
     private final int chunkSize;
     private final int minChunkLengthToEmbed;
     private final int maxNumChunks;
 
-    public EgovKoreanSentenceSplitter(int chunkSize, int minChunkSizeChars,
-        int minChunkLengthToEmbed, int maxNumChunks, boolean keepSeparator) {
-    super(chunkSize, minChunkSizeChars, minChunkLengthToEmbed, maxNumChunks, keepSeparator,
-            List.of('.', '?', '!', '\n'));  // 사용되지 않지만 6-arg 생성자 (spring-ai 1.1.8) 충족용, spring-ai 기본값과 동일
-    this.encoding = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.CL100K_BASE);
-    this.chunkSize = chunkSize;
-    this.minChunkLengthToEmbed = minChunkLengthToEmbed;
-    this.maxNumChunks = maxNumChunks;
-}
+    public EgovKoreanSentenceSplitter(int chunkSize, int minChunkLengthToEmbed, int maxNumChunks) {
+        Assert.isTrue(chunkSize > 0, "chunkSize must be greater than zero");
+        Assert.isTrue(maxNumChunks > 0, "maxNumChunks must be greater than zero");
+        Assert.isTrue(minChunkLengthToEmbed >= 0, "minChunkLengthToEmbed must not be negative");
+        this.encoding = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.CL100K_BASE);
+        this.chunkSize = chunkSize;
+        this.minChunkLengthToEmbed = minChunkLengthToEmbed;
+        this.maxNumChunks = maxNumChunks;
+    }
 
     @Override
     protected List<String> splitText(String text) {

@@ -1,10 +1,10 @@
 package com.example.webflux.security;
 
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.PathContainer;
@@ -17,9 +17,10 @@ import org.springframework.web.util.pattern.PathPattern;
 import org.springframework.web.util.pattern.PathPatternParser;
 
 import com.example.webflux.config.SecurityProperties;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 
 import io.modelcontextprotocol.server.transport.DefaultServerTransportSecurityValidator;
+import io.modelcontextprotocol.server.transport.HeaderAccessor;
 import io.modelcontextprotocol.server.transport.ServerTransportSecurityException;
 import io.modelcontextprotocol.spec.McpSchema;
 
@@ -141,8 +142,9 @@ public class EgovApiSecurityFilter implements WebFilter {
 
         // 두 규칙 공통: 허용되지 않은 출처의 브라우저 요청 차단
         if (localhostOnly || mcpPath) {
-            String origin = exchange.getRequest().getHeaders().getFirst(HEADER_ORIGIN);
-            if (!isAllowedOrigin(origin)) {
+            HttpHeaders headers = exchange.getRequest().getHeaders();
+            String origin = headers.getFirst(HEADER_ORIGIN);
+            if (origin != null && !isAllowedOrigin(headers)) {
                 // 브라우저에서 온 요청이므로 전용 클라이언트용 JSON-RPC 본문은 붙이지 않는다.
                 // -32001 을 붙이면 전용 클라이언트가 '키 문제' 로 안내하게 된다.
                 log.warn("[보안] 허용되지 않은 Origin 의 요청 차단 - path: {}, origin: {}", path, origin);
@@ -182,15 +184,24 @@ public class EgovApiSecurityFilter implements WebFilter {
     }
 
     /** Origin 이 없으면 통과한다. 있으면 허용 목록과 비교한다. */
-    private boolean isAllowedOrigin(String origin) {
-        if (origin == null) {
-            return true;
-        }
+    private boolean isAllowedOrigin(HttpHeaders headers) {
         try {
-            originValidator.validateHeaders(Map.of(HEADER_ORIGIN, List.of(origin)));
+            originValidator.validate(new RequestHeaders(headers));
             return true;
         } catch (ServerTransportSecurityException e) {
             return false;
+        }
+    }
+
+    private record RequestHeaders(HttpHeaders headers) implements HeaderAccessor {
+        @Override
+        public List<String> getHeader(String name) {
+            return headers.getOrEmpty(name);
+        }
+
+        @Override
+        public List<String> getHeaderNames() {
+            return List.copyOf(headers.headerNames());
         }
     }
 
@@ -213,13 +224,14 @@ public class EgovApiSecurityFilter implements WebFilter {
         response.setStatusCode(HttpStatus.FORBIDDEN);
         response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
         return response.writeWith(Mono.fromCallable(
-                () -> response.bufferFactory().wrap(errorBody(failure))));
+                () -> response.bufferFactory().wrap(errorBody(exchange.getRequest().getId(), failure))));
     }
 
-    private byte[] errorBody(AuthFailure failure) {
+    private byte[] errorBody(String requestId, AuthFailure failure) {
         var error = new McpSchema.JSONRPCResponse.JSONRPCError(
-                ERROR_CODE_UNAUTHORIZED, failure.cause + " " + failure.remedy, null);
-        var body = new McpSchema.JSONRPCResponse(McpSchema.JSONRPC_VERSION, null, null, error);
+                ERROR_CODE_UNAUTHORIZED, failure.cause + " " + failure.remedy);
+        // 인증 전에는 본문을 읽지 않으므로 SDK가 요구하는 오류 ID에 HTTP 요청 ID를 사용합니다.
+        var body = McpSchema.JSONRPCResponse.error(requestId, error);
         try {
             return objectMapper.writeValueAsBytes(body);
         } catch (Exception e) {

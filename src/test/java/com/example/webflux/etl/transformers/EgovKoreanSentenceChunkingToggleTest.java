@@ -49,7 +49,7 @@ class EgovKoreanSentenceChunkingToggleTest {
         List<Document> documents = List.of(new Document(
                 "전자정부 표준프레임워크 문서입니다. 한국어 문장경계 splitter 경로를 검증합니다. 토글이 켜지면 이 경로를 탄다."));
 
-        EgovKoreanSentenceSplitter koreanSentenceSplitter = new EgovKoreanSentenceSplitter(30, 10, 0, 100, true);
+        EgovKoreanSentenceSplitter koreanSentenceSplitter = new EgovKoreanSentenceSplitter(30, 0, 100);
 
         List<String> expected = textsOf(koreanSentenceSplitter.apply(documents));
         List<String> actual = textsOf(transformer.apply(documents));

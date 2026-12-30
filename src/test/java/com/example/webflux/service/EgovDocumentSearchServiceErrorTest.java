@@ -6,8 +6,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springaicommunity.mcp.method.tool.AsyncMcpToolMethodCallback;
-import org.springaicommunity.mcp.method.tool.ReturnMode;
+import org.springframework.ai.mcp.annotation.method.tool.AsyncMcpToolMethodCallback;
+import org.springframework.ai.mcp.annotation.method.tool.ReturnMode;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -71,7 +71,7 @@ class EgovDocumentSearchServiceErrorTest {
                 ? EgovDocumentSearchServiceImpl.class.getMethod(methodName)
                 : EgovDocumentSearchServiceImpl.class.getMethod(methodName, String.class);
         var callback = new AsyncMcpToolMethodCallback(ReturnMode.TEXT, method, service);
-        return callback.apply(null, new CallToolRequest(methodName, args)).block();
+        return callback.apply(null, CallToolRequest.builder(methodName).arguments(args).build()).block();
     }
 
     private static String textOf(CallToolResult result) {

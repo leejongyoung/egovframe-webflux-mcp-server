@@ -104,7 +104,7 @@ class EgovKoreanSentenceSplitterTest {
     @Test
     @DisplayName("minChunkLengthToEmbed 미만 청크는 버린다")
     void discardsChunksBelowMinimumLengthToEmbed() {
-        EgovKoreanSentenceSplitter splitter = new EgovKoreanSentenceSplitter(30, 10, 50, 100, true);
+        EgovKoreanSentenceSplitter splitter = new EgovKoreanSentenceSplitter(30, 50, 100);
 
         List<String> chunks = splitter.splitText("짧습니다. 작습니다.");
 
@@ -157,7 +157,7 @@ class EgovKoreanSentenceSplitterTest {
     }
 
     private EgovKoreanSentenceSplitter splitter(int chunkSize) {
-        return new EgovKoreanSentenceSplitter(chunkSize, 10, 0, 100, true);
+        return new EgovKoreanSentenceSplitter(chunkSize, 0, 100);
     }
 
     private static int countTokens(String text) {

@@ -1,6 +1,6 @@
 package com.example.webflux.service;
 
-import org.springaicommunity.mcp.context.McpAsyncRequestContext;
+import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 import reactor.core.publisher.Mono;
 
 public interface EgovDocumentIngestService {

@@ -14,7 +14,7 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
-import org.springaicommunity.mcp.context.McpAsyncRequestContext;
+import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 
 import reactor.core.publisher.Mono;
 

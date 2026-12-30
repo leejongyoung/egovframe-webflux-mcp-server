@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [work]
   push:
-    branches: [work]
+    branches: [work, feat/spring7-boot4-compat]
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify (JDK ${{ matrix.java }})
+    name: Verify (JDK ${{ matrix.java }}, Boot ${{ matrix.boot }}, AI ${{ matrix.ai }})
     if: github.repository == 'leejongyoung/egovframe-webflux-mcp-server'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -23,6 +23,12 @@ jobs:
       fail-fast: false
       matrix:
         java: [17, 21, 25]
+        boot: ['4.1.4', '4.2.1']
+        include:
+          - boot: '4.1.4'
+            ai: '2.0.4'
+          - boot: '4.2.1'
+            ai: '2.1.1'
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -44,9 +50,31 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
+      - name: Select Spring Boot parent
+        env:
+          BOOT: ${{ matrix.boot }}
+        run: |
+          sed -i "/<parent>/,/<\\/parent>/s|<version>4\\.1\\.4</version>|<version>$BOOT</version>|" pom.xml
+          sed -n '/<parent>/,/<\/parent>/p' pom.xml | grep -F "<version>$BOOT</version>"
       - name: Test ingestion with isolated PostgreSQL and pgvector
         env:
           PGVECTOR_TEST_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ingest_test
           PGVECTOR_TEST_USER: postgres
           PGVECTOR_TEST_PASSWORD: postgres
-        run: mvn -B -ntp test
+        run: mvn -B -ntp -Dspring-ai.version=${{ matrix.ai }} verify
+      - name: Require all tests including pgvector
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = Path('target/surefire-reports').glob('TEST-*.xml')
+          suites = [ET.parse(report).getroot() for report in reports]
+          tests = sum(int(suite.attrib['tests']) for suite in suites)
+          skipped = sum(int(suite.attrib['skipped']) for suite in suites)
+          pgvector = sum(int(suite.attrib['tests']) for suite in suites
+                         if suite.attrib['name'].endswith('.EgovDocumentIngestPgVectorTest'))
+          print(f'{len(suites)} suites, {tests} tests ({pgvector} pgvector), {skipped} skipped')
+          if len(suites) < 26 or tests < 161 or pgvector < 5 or skipped:
+              raise SystemExit('Incomplete test run')
+          PY

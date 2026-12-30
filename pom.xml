@@ -3,9 +3,9 @@
 	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
 	<modelVersion>4.0.0</modelVersion>
 	<parent>
-		<groupId>org.egovframe.boot</groupId>
-		<artifactId>egovframe-boot-starter-parent</artifactId>
-		<version>5.1.0</version>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.1.4</version>
 		<relativePath/>
 	</parent>
 	
@@ -17,26 +17,18 @@
 
 	<properties>
 		<java.version>17</java.version>
-		<!--
-			DJL PyTorch 네이티브 버전.
-			spring-ai-transformers가 끌어오는 pytorch-engine 버전과 반드시 맞춰야 한다.
-			현재: spring-ai-transformers 1.1.8 → ai.djl.pytorch:pytorch-engine:0.32.0 → PyTorch 2.5.1
-			Spring AI 업그레이드 시 이 두 값도 함께 확인할 것.
-		-->
-		<djl.version>0.32.0</djl.version>
-		<djl.pytorch.version>2.5.1</djl.pytorch.version>
+		<maven.compiler.release>${java.version}</maven.compiler.release>
+		<spring-ai.version>2.0.4</spring-ai.version>
+		<egovframe.rte.version>5.1.0</egovframe.rte.version>
+		<!-- spring-ai-transformers가 사용하는 pytorch-engine과 네이티브 버전을 맞춥니다. -->
+		<djl.version>0.36.0</djl.version>
+		<djl.pytorch.version>2.7.1</djl.pytorch.version>
 	</properties>
 
 	<repositories>
 		<repository>
-			<id>mvn2s</id>
-			<url>https://repo1.maven.org/maven2/</url>
-			<releases>
-				<enabled>true</enabled>
-			</releases>
-			<snapshots>
-				<enabled>true</enabled>
-			</snapshots>
+			<id>central</id>
+			<url>https://repo.maven.apache.org/maven2/</url>
 		</repository>
 		<repository>
 			<id>egovframe2</id>
@@ -50,28 +42,48 @@
 		</repository>
 	</repositories>
 
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>org.springframework.ai</groupId>
+				<artifactId>spring-ai-bom</artifactId>
+				<version>${spring-ai.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<!-- 실행환경의 Log4j2와 기본 Logback이 함께 로드되지 않도록 합니다. -->
+			<dependency>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-starter</artifactId>
+				<version>${project.parent.version}</version>
+				<exclusions>
+					<exclusion>
+						<groupId>org.springframework.boot</groupId>
+						<artifactId>spring-boot-starter-logging</artifactId>
+					</exclusion>
+				</exclusions>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
 	<dependencies>
 		<!-- 표준프레임워크 실행환경 -->
 		<dependency>
 			<groupId>org.egovframe.rte</groupId>
 			<artifactId>egovframe-rte-fdl-cmmn</artifactId>
+			<version>${egovframe.rte.version}</version>
 		</dependency>
 		<!-- 표준프레임워크 실행환경 AI 공통 (HWPX 파싱 전 보안 검사) -->
 		<dependency>
 			<groupId>org.egovframe.rte</groupId>
 			<artifactId>egovframe-rte-ai-core</artifactId>
+			<version>${egovframe.rte.version}</version>
 		</dependency>
 
 		<!-- Spring AI MCP Server WebFlux (Reactive) -->
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-mcp-server-webflux</artifactId>
-			<exclusions>
-				<exclusion>
-					<groupId>org.springframework.boot</groupId>
-					<artifactId>spring-boot-starter-logging</artifactId>
-				</exclusion>
-			</exclusions>
 		</dependency>
 
 		<!-- PGVector 벡터 저장소 -->
@@ -137,36 +149,32 @@
 			는 REACTIVE 판정을 포기하고 SERVLET 으로 떨어진다. 이 프로젝트에는 서블릿 컨테이너가 없으므로
 			기동이 'Unable to start web server ... missing ServletWebServerFactory bean' 으로 실패한다.
 
-			버전은 적지 않는다. parent 가 egovframe-rte-root 를 BOM 으로 import 하고 그 BOM 이
-			poi·poi-ooxml 을 관리하므로, 실행환경이 정한 값을 그대로 받는다.
+			실행환경 BOM 전체를 가져오면 Spring 6 의존성이 섞이므로 문서 파서만 기존 버전을 지정합니다.
 		-->
 		<dependency>
 			<groupId>org.apache.poi</groupId>
 			<artifactId>poi-ooxml</artifactId>
+			<version>5.5.1</version>
 		</dependency>
 
-		<!-- HWP 문서 파싱 (공공 행정문서 지원). 버전은 egovframe-rte-root 가 관리한다. -->
+		<!-- HWP 문서 파싱 (공공 행정문서 지원) -->
 		<dependency>
 			<groupId>kr.dogfoot</groupId>
 			<artifactId>hwplib</artifactId>
+			<version>1.1.9</version>
 		</dependency>
 
-		<!-- HWPX 문서 파싱 (한글 .hwpx 형식, Apache-2.0). 버전은 위와 같다. -->
+		<!-- HWPX 문서 파싱 (한글 .hwpx 형식, Apache-2.0) -->
 		<dependency>
 			<groupId>kr.dogfoot</groupId>
 			<artifactId>hwpxlib</artifactId>
+			<version>1.0.8</version>
 		</dependency>
 
 		<!-- JPA (DocumentMetadata 엔티티) -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
-			<exclusions>
-				<exclusion>
-					<groupId>org.springframework.boot</groupId>
-					<artifactId>spring-boot-starter-logging</artifactId>
-				</exclusion>
-			</exclusions>
 		</dependency>
 
 		<!-- PostgreSQL 드라이버 -->
@@ -203,7 +211,7 @@
 		      빌드하면 경고 없이 x86_64 네이티브가 들어가고 빌드도 성공한다. 그런 환경은
 		      이 의존성을 제외하고 런타임 다운로드에 맡길 것(폐쇄망이면 불가).
 
-		DJL 2.5.1이 제공하는 classifier: win-x86_64, linux-x86_64, osx-aarch64
+		PyTorch 2.7.1이 제공하는 classifier: win-x86_64, linux-x86_64, osx-aarch64
 		(linux-aarch64 / osx-x86_64는 제공되지 않는다. 해당 환경은 런타임 다운로드가 필요하다)
 	-->
 	<profiles>
@@ -238,6 +246,18 @@
 
 	<build>
 		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<configuration>
+					<annotationProcessorPaths>
+						<path>
+							<groupId>org.projectlombok</groupId>
+							<artifactId>lombok</artifactId>
+						</path>
+					</annotationProcessorPaths>
+				</configuration>
+			</plugin>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>

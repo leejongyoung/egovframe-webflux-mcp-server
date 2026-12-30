@@ -24,7 +24,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.springaicommunity.mcp.context.McpAsyncRequestContext;
+import org.springframework.ai.mcp.annotation.context.McpAsyncRequestContext;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.transaction.PlatformTransactionManager;

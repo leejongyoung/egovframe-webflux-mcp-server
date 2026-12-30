@@ -49,4 +49,4 @@ jobs:
           PGVECTOR_TEST_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/ingest_test
           PGVECTOR_TEST_USER: postgres
           PGVECTOR_TEST_PASSWORD: postgres
-        run: mvn -B -ntp test
+        run: mvn -B -ntp verify -DfailIfNoTests=true
